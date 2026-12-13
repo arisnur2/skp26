@@ -32,9 +32,10 @@ let cachedConfigKey = '';
 let bucketEnsured = false;
 
 function getSupabaseCredentials(): { url: string; serviceKey: string } | null {
-  const url = process.env.SUPABASE_URL?.trim();
+  const rawUrl = process.env.SUPABASE_URL?.trim();
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!url || !serviceKey) return null;
+  if (!rawUrl || !serviceKey) return null;
+  const url = rawUrl.replace(/\/+$/, '').replace(/\/rest\/v1$/i, '');
   if (!url.startsWith('https://') && !url.startsWith('http://')) return null;
   return { url, serviceKey };
 }

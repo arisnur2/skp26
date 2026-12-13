@@ -107,15 +107,43 @@ const DEFAULT_KLUSTER1_SEED: StaffAccountRecord = {
   updatedBy: 'system',
 };
 
+const PBKDF2_ITERATIONS = 100_000;
+
 function hashPassword(password: string, existingSalt?: string): { salt: string; hash: string } {
   const salt = existingSalt ?? crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
-  return { salt, hash };
+  const hashHex = crypto
+    .pbkdf2Sync(password, salt, PBKDF2_ITERATIONS, 32, 'sha256')
+    .toString('hex');
+  return { salt, hash: `pbkdf2$${PBKDF2_ITERATIONS}$${hashHex}` };
 }
 
 function verifyPassword(password: string, salt: string, expectedHashHex: string): boolean {
-  const derived = crypto.scryptSync(password, salt, 64);
+  if (expectedHashHex.startsWith('pbkdf2$')) {
+    const parts = expectedHashHex.split('$');
+    if (parts.length !== 3) return false;
+    const iterations = Number.parseInt(parts[1] ?? '', 10);
+    const hexDigest = parts[2] ?? '';
+    if (!Number.isFinite(iterations) || iterations < 10_000 || iterations > 300_000) {
+      return false;
+    }
+    if (hexDigest.length === 0 || hexDigest.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hexDigest)) {
+      return false;
+    }
+    const expected = Buffer.from(hexDigest, 'hex');
+    const derived = crypto.pbkdf2Sync(password, salt, iterations, expected.length, 'sha256');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  }
+
+  if (
+    expectedHashHex.length === 0 ||
+    expectedHashHex.length % 2 !== 0 ||
+    !/^[0-9a-fA-F]+$/.test(expectedHashHex)
+  ) {
+    return false;
+  }
   const expected = Buffer.from(expectedHashHex, 'hex');
+  const derived = crypto.scryptSync(password, salt, expected.length);
   if (derived.length !== expected.length) return false;
   return crypto.timingSafeEqual(derived, expected);
 }
