@@ -1,0 +1,6 @@
+{
+  "name": "PKP 2026 Puskesmas Kebonagung",
+  "description": "Instrumen Penghitungan & Pengisian Penilaian Kinerja Puskesmas (PKP) Tahun 2026 Klaster Pelayanan Manajemen — Puskesmas Kebonagung.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

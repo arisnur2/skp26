@@ -1,0 +1,219 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'arisnurhidayanto@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+        get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid;
+    }
+
+    function isWorkspaceOwnerAfter(workspaceId) {
+      return isVerifiedUser() &&
+        existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+        getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidMonth(m) {
+      return m is string && m in ['jan', 'feb', 'mar', 'apr', 'mei', 'jun', 'jul', 'agu', 'sep', 'okt', 'nov', 'des'];
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.role is string && data.role == 'staff' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspace(data, workspaceId) {
+      return data.keys().hasAll(['id', 'facilityName', 'clusterName', 'year', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'facilityName', 'clusterName', 'year', 'ownerId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == workspaceId &&
+        data.facilityName is string && data.facilityName.size() >= 2 && data.facilityName.size() <= 120 &&
+        data.clusterName is string && data.clusterName.size() >= 2 && data.clusterName.size() <= 160 &&
+        data.year is int && data.year >= 2020 && data.year <= 2050 &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSection(data, workspaceId, sectionId) {
+      return data.keys().hasAll(['id', 'workspaceId', 'code', 'title', 'order', 'ownerId', 'indicators', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'workspaceId', 'code', 'title', 'order', 'ownerId', 'indicators', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == sectionId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 32 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.order is int && data.order >= 1 && data.order <= 100 &&
+        isValidId(data.ownerId) &&
+        data.indicators is list &&
+        data.indicators.size() <= 30 &&
+        (data.indicators.size() == 0 || data.indicators[0] is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEvidence(data, workspaceId, evidenceId) {
+      return data.keys().hasAll(['id', 'workspaceId', 'sectionId', 'indicatorId', 'month', 'fileName', 'mimeType', 'fileSize', 'externalUrl', 'notes', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'workspaceId', 'sectionId', 'indicatorId', 'month', 'fileName', 'mimeType', 'fileSize', 'externalUrl', 'notes', 'ownerId', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.id == evidenceId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.sectionId) &&
+        isValidId(data.indicatorId) &&
+        isValidMonth(data.month) &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+        data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120 &&
+        data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 104857600 &&
+        data.externalUrl is string && data.externalUrl.size() <= 500 &&
+        data.notes is string && data.notes.size() <= 300 &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Admin lookup documents (read-only by self or admin)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // User Profiles (strict PII isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        (isOwner(userId) || isAdmin()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().role == existing().role &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // PKP Workspaces
+    match /workspaces/{workspaceId} {
+      allow get: if isValidId(workspaceId) && isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(workspaceId) &&
+        isVerifiedUser() &&
+        isValidWorkspace(incoming(), workspaceId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(workspaceId) &&
+        isVerifiedUser() &&
+        isValidWorkspace(incoming(), workspaceId) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['facilityName', 'clusterName', 'year', 'updatedAt']);
+      allow delete: if isValidId(workspaceId) && isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // Sections Subcollection (Master Gate enforcing parent workspace ownership)
+      match /sections/{sectionId} {
+        allow get: if isValidId(workspaceId) && isValidId(sectionId) && (isWorkspaceOwner(workspaceId) || isAdmin());
+        allow list: if isValidId(workspaceId) && isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isValidId(workspaceId) && isValidId(sectionId) &&
+          isVerifiedUser() &&
+          isValidSection(incoming(), workspaceId, sectionId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          (isWorkspaceOwnerAfter(workspaceId) || isAdmin());
+        allow update: if isValidId(workspaceId) && isValidId(sectionId) &&
+          isVerifiedUser() &&
+          isValidSection(incoming(), workspaceId, sectionId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'order', 'indicators', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(sectionId) && (isWorkspaceOwner(workspaceId) || isAdmin());
+      }
+
+      // Bukti Dukung Evidence Metadata Subcollection (Master Gate enforcing parent workspace ownership)
+      match /evidences/{evidenceId} {
+        allow get: if isValidId(workspaceId) && isValidId(evidenceId) && (isWorkspaceOwner(workspaceId) || isAdmin());
+        allow list: if isValidId(workspaceId) && isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isValidId(workspaceId) && isValidId(evidenceId) &&
+          isVerifiedUser() &&
+          isValidEvidence(incoming(), workspaceId, evidenceId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          (isWorkspaceOwnerAfter(workspaceId) || isAdmin());
+        allow update: if isValidId(workspaceId) && isValidId(evidenceId) &&
+          isVerifiedUser() &&
+          isValidEvidence(incoming(), workspaceId, evidenceId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().sectionId == existing().sectionId &&
+          incoming().indicatorId == existing().indicatorId &&
+          incoming().month == existing().month &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['fileName', 'externalUrl', 'notes']);
+        allow delete: if isValidId(workspaceId) && isValidId(evidenceId) && (isWorkspaceOwner(workspaceId) || isAdmin());
+      }
+    }
+  }
+}

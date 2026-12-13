@@ -1,0 +1,245 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna petugas Puskesmas Kebonagung yang terautentikasi.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID pengguna.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Nama lengkap petugas.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Alamat email Google terverifikasi.",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["staff"],
+          "description": "Peran standar pengguna saat pendaftaran."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan profil."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan profil terakhir."
+        }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "PkpWorkspace": {
+      "title": "PkpWorkspace",
+      "description": "Lembar kerja instrumen PKP tahunan milik Puskesmas.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID lembar kerja.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "facilityName": {
+          "type": "string",
+          "description": "Nama Puskesmas (mis. Puskesmas Kebonagung).",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "clusterName": {
+          "type": "string",
+          "description": "Nama klaster penilaian (mis. Klaster Pelayanan Manajemen).",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "year": {
+          "type": "integer",
+          "description": "Tahun penilaian PKP."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID pemilik lembar kerja.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu dibuat."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu terakhir diperbarui."
+        }
+      },
+      "required": ["id", "facilityName", "clusterName", "year", "ownerId", "createdAt", "updatedAt"]
+    },
+    "PkpSection": {
+      "title": "PkpSection",
+      "description": "Dokumen bagian klaster (1.1 s.d. 1.9) yang menyimpan daftar indikator beserta capaian bulanan.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID bagian (mis. sec_1_1).",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "description": "ID lembar kerja induk.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "description": "Kode bab klaster (mis. 1.1).",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "title": {
+          "type": "string",
+          "description": "Judul bagian klaster.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "order": {
+          "type": "integer",
+          "description": "Urutan tampilan bab."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID pemilik dokumen untuk konsistensi query.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "indicators": {
+          "type": "array",
+          "description": "Daftar indikator dalam bab ini (maksimal 30 item)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir."
+        }
+      },
+      "required": ["id", "workspaceId", "code", "title", "order", "ownerId", "indicators", "updatedAt"]
+    },
+    "PkpEvidence": {
+      "title": "PkpEvidence",
+      "description": "Metadata dokumen bukti dukung kegiatan per indikator dan per bulan.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID unik bukti dukung.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "description": "ID lembar kerja induk.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sectionId": {
+          "type": "string",
+          "description": "ID bab indikator.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "indicatorId": {
+          "type": "string",
+          "description": "ID indikator terkait.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "month": {
+          "type": "string",
+          "enum": ["jan", "feb", "mar", "apr", "mei", "jun", "jul", "agu", "sep", "okt", "nov", "des"],
+          "description": "Kode bulan bukti dukung."
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Nama berkas atau judul bukti dukung.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Tipe MIME berkas.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "fileSize": {
+          "type": "integer",
+          "description": "Ukuran berkas dalam byte."
+        },
+        "externalUrl": {
+          "type": "string",
+          "description": "Tautan eksternal opsional (mis. Google Drive).",
+          "maxLength": 500
+        },
+        "notes": {
+          "type": "string",
+          "description": "Keterangan singkat bukti dukung.",
+          "maxLength": 300
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID pemilik dokumen.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu unggah bukti dukung."
+        }
+      },
+      "required": ["id", "workspaceId", "sectionId", "indicatorId", "month", "fileName", "mimeType", "fileSize", "externalUrl", "notes", "ownerId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil pribadi petugas yang terisolasi per UID."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/PkpWorkspace" },
+      "description": "Lembar kerja PKP 2026 milik masing-masing pengguna."
+    },
+    "/workspaces/{workspaceId}/sections/{sectionId}": {
+      "schema": { "$ref": "#/entities/PkpSection" },
+      "description": "Subkoleksi 9 bab Klaster Pelayanan Manajemen beserta seluruh indikator dan input bulanannya."
+    },
+    "/workspaces/{workspaceId}/evidences/{evidenceId}": {
+      "schema": { "$ref": "#/entities/PkpEvidence" },
+      "description": "Subkoleksi metadata bukti dukung per kegiatan dan per bulan."
+    }
+  }
+}
