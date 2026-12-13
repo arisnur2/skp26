@@ -59,6 +59,11 @@ function getClient(): SupabaseClient | null {
         persistSession: false,
         autoRefreshToken: false,
       },
+      global: {
+        headers: {
+          'User-Agent': 'pkp-kebonagung-server/1.0',
+        },
+      },
     });
     cachedConfigKey = key;
     bucketEnsured = false;

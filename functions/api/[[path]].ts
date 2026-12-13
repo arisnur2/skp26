@@ -1,3 +1,4 @@
+import { scryptSync } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -301,9 +302,18 @@ async function verifyPassword(
   // Legacy scrypt hex verification via Cloudflare nodejs_compat node:crypto
   const expectedBytes = hexToBytes(expectedHash);
   if (!expectedBytes || expectedBytes.length === 0) return false;
-  const nodeCrypto = await import('node:crypto');
-  const derived = nodeCrypto.scryptSync(password, salt, expectedBytes.length);
-  return constantTimeEqual(new Uint8Array(derived), expectedBytes);
+  try {
+    const derived = scryptSync(password, salt, expectedBytes.length, {
+      N: 16384,
+      r: 8,
+      p: 1,
+      maxmem: 32 * 1024 * 1024,
+    });
+    return constantTimeEqual(new Uint8Array(derived), expectedBytes);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`SCRYPT_VERIFY_ERROR: ${detail}`);
+  }
 }
 
 async function signSessionToken(payload: SessionTokenPayload, env: CfEnv): Promise<string> {
@@ -500,6 +510,11 @@ function getSupabaseClient(env: CfEnv): SupabaseClient | null {
         persistSession: false,
         autoRefreshToken: false,
       },
+      global: {
+        headers: {
+          'User-Agent': 'pkp-kebonagung-worker/1.0',
+        },
+      },
     });
     cachedSupabaseConfigKey = configKey;
     bucketEnsured = false;
@@ -578,14 +593,16 @@ async function listStaffAccounts(
     .order('updated_at', { ascending: true });
 
   if (error) {
-    throw new Error(`Supabase staff query failed: ${error.message}`);
+    throw new Error(
+      `Supabase staff query failed [${error.code ?? 'err'}]: ${error.message || error.details || error.hint || 'unknown'}`,
+    );
   }
 
   const rows = (data ?? []) as StaffAccountRow[];
   if (rows.length === 0) {
     const seeds = await buildInitialStaffSeeds(env);
     if (seeds.length > 0) {
-      await client.from('pkp_staff_accounts').upsert(
+      const { error: upsertErr } = await client.from('pkp_staff_accounts').upsert(
         seeds.map((acc) => ({
           id: acc.id,
           user_id: acc.userId,
@@ -599,13 +616,21 @@ async function listStaffAccounts(
         { onConflict: 'id', ignoreDuplicates: true },
       );
 
+      if (upsertErr) {
+        throw new Error(
+          `Supabase staff seed upsert failed [${upsertErr.code ?? 'err'}]: ${upsertErr.message || upsertErr.details || 'unknown'}`,
+        );
+      }
+
       const { data: reRead, error: reErr } = await client
         .from('pkp_staff_accounts')
         .select('id, user_id, label, salt, password_hash, version, updated_at, updated_by')
         .order('updated_at', { ascending: true });
 
       if (reErr) {
-        throw new Error(`Supabase staff re-read failed: ${reErr.message}`);
+        throw new Error(
+          `Supabase staff re-read failed [${reErr.code ?? 'err'}]: ${reErr.message || reErr.details || 'unknown'}`,
+        );
       }
       return ((reRead ?? []) as StaffAccountRow[]).map(mapStaffRow);
     }
@@ -795,12 +820,51 @@ function requireSupabaseConfigured(client: SupabaseClient | null): Response | nu
     return jsonResponse(
       {
         error:
-          'Database Supabase belum dikonfigurasi pada Cloudflare Pages (SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY).',
+          'Database Supabase belum dikonfigurasi pada Cloudflare (SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY).',
       },
       503,
     );
   }
   return null;
+}
+
+function redactErrorDetail(raw: string): string {
+  return raw
+    .replace(/https?:\/\/[^\s]+/gi, '[url]')
+    .replace(/sb_[a-z0-9_-]+/gi, '[key]')
+    .replace(/eyJ[a-zA-Z0-9._-]+/g, '[jwt]')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .slice(0, 120);
+}
+
+function classifyServerError(err: unknown, fallbackMessage: string): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const msg = raw.toLowerCase();
+  if (
+    msg.includes('could not find the table') ||
+    msg.includes('does not exist') ||
+    msg.includes('pgrst205') ||
+    msg.includes('42p01')
+  ) {
+    return 'Tabel database di Supabase belum dibuat. Jalankan isi file supabase/schema.sql pada menu SQL Editor di Supabase Dashboard terlebih dahulu.';
+  }
+  if (
+    msg.includes('forbidden') ||
+    msg.includes('secret api key') ||
+    msg.includes('invalid api key') ||
+    msg.includes('no api key') ||
+    msg.includes('jwt') ||
+    msg.includes('permission denied') ||
+    msg.includes('unauthorized') ||
+    msg.includes('fetch failed')
+  ) {
+    return `Koneksi atau kunci SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY ditolak oleh Supabase (${redactErrorDetail(raw)}).`;
+  }
+  if (msg.includes('scrypt') || msg.includes('node:crypto')) {
+    return `Runtime Workers gagal memverifikasi hash kata sandi (${redactErrorDetail(raw)}).`;
+  }
+  return `${fallbackMessage} (${redactErrorDetail(raw)})`;
 }
 
 export async function onRequest(context: CfPagesContext): Promise<Response> {
@@ -813,9 +877,41 @@ export async function onRequest(context: CfPagesContext): Promise<Response> {
 
   // --- Health Check ---
   if (pathname === '/api/health' && method === 'GET') {
+    if (url.searchParams.get('check') === 'db') {
+      if (!client) {
+        return jsonResponse({
+          ok: true,
+          runtime: 'cloudflare-pages',
+          version: 'cf-worker-v2',
+          storage: 'unconfigured',
+          dbOk: false,
+        });
+      }
+      try {
+        await listStaffAccounts(client, env);
+        return jsonResponse({
+          ok: true,
+          runtime: 'cloudflare-pages',
+          version: 'cf-worker-v2',
+          storage: 'supabase',
+          dbOk: true,
+        });
+      } catch (err) {
+        return jsonResponse({
+          ok: true,
+          runtime: 'cloudflare-pages',
+          version: 'cf-worker-v2',
+          storage: 'supabase',
+          dbOk: false,
+          dbError: classifyServerError(err, 'Koneksi tabel Supabase gagal'),
+        });
+      }
+    }
+
     return jsonResponse({
       ok: true,
       runtime: 'cloudflare-pages',
+      version: 'cf-worker-v2',
       storage: client ? 'supabase' : 'unconfigured',
     });
   }
@@ -882,7 +978,10 @@ export async function onRequest(context: CfPagesContext): Promise<Response> {
       });
     } catch (err) {
       console.error('CF login error:', err);
-      return jsonResponse({ error: 'Gagal memverifikasi login pada server.' }, 500);
+      return jsonResponse(
+        { error: classifyServerError(err, 'Gagal memverifikasi login pada server.') },
+        500,
+      );
     }
   }
 
@@ -1000,7 +1099,10 @@ export async function onRequest(context: CfPagesContext): Promise<Response> {
       );
     } catch (err) {
       console.error('CF admin claim error:', err);
-      return jsonResponse({ error: 'Gagal mengaktifkan Akun Admin pada server.' }, 500);
+      return jsonResponse(
+        { error: classifyServerError(err, 'Gagal mengaktifkan Akun Admin pada server.') },
+        500,
+      );
     }
   }
 
@@ -1066,7 +1168,10 @@ export async function onRequest(context: CfPagesContext): Promise<Response> {
       });
     } catch (err) {
       console.error('CF admin login error:', err);
-      return jsonResponse({ error: 'Gagal memverifikasi login Admin pada server.' }, 500);
+      return jsonResponse(
+        { error: classifyServerError(err, 'Gagal memverifikasi login Admin pada server.') },
+        500,
+      );
     }
   }
 
